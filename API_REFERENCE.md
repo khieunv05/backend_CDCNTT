@@ -28,9 +28,23 @@ Tất cả request/response body đều là JSON UTF-8.
 | `{ "message": "..." }` (`ErrorResponse`) | mọi lỗi nghiệp vụ |
 | `{ "message": "Thông tin không hợp lệ", "details": [{ "field", "message" }] }` (`ValidationErrorResponse`) | 400 Bean Validation / tham số không hợp lệ |
 
-Mã lỗi chung: **401** chưa xác thực/sai thông tin đăng nhập, **403** không sở hữu tài nguyên,
-**409** trùng dữ liệu, **502** lỗi dịch vụ AI (`Dịch vụ AI tạm thời không khả dụng`) hoặc lỗi gửi email
-(`Không gửi được email xác thực, vui lòng thử lại`), **500** `Lỗi hệ thống`.
+Mã lỗi chung: **400** dữ liệu không hợp lệ (validation hoặc rule nghiệp vụ), **401** chưa xác thực/sai
+thông tin đăng nhập, **403** không sở hữu tài nguyên, **409** trùng dữ liệu, **502** lỗi dịch vụ AI
+(`Dịch vụ AI tạm thời không khả dụng`) hoặc lỗi gửi email (`Không gửi được email xác thực, vui lòng thử lại`),
+**500** `Lỗi hệ thống`.
+
+### 1.3. Dữ liệu hết hạn và dọn dẹp
+
+- **Access token** sống 30 phút; **refresh token** sống 7 ngày. Refresh token hết hạn bị từ chối
+  khi dùng và được dọn khỏi DB.
+- **Mã xác thực** sống 10 phút (đăng ký) hoặc 15 phút (đặt lại mật khẩu), dùng một lần.
+  Mỗi email đăng ký chỉ có một bản nháp hiệu lực; gửi lại mã làm mới bản nháp và mã cũ mất hiệu lực.
+  Nhập sai 5 lần thì mã và bản nháp bị huỷ.
+- **Scheduler dọn dẹp** chạy mặc định lúc **03:00 UTC** (10:00 giờ Việt Nam) mỗi ngày, xoá các
+  dòng đã hết hạn trong `refresh_tokens`, `pending_registrations` và `password_reset_codes`.
+  Cấu hình bằng `app.cleanup.enabled`, `app.cleanup.cron`, `app.cleanup.zone`; không có endpoint
+  xoá tay. Vì vậy một dòng vừa hết hạn có thể còn trong DB đến lần chạy kế tiếp, nhưng API luôn
+  kiểm tra hạn khi dùng và từ chối nó.
 
 ## 2. Xác thực — `/api/auth`
 
@@ -56,7 +70,9 @@ Body:
   mã hash SHA-256) rồi gửi mã 6 chữ số qua email. Tài khoản chỉ xuất hiện sau bước 2.
 - Chính sách mã: 6 chữ số, hết hạn sau **10 phút**, dùng một lần; mã mới huỷ mã cũ.
   Gửi lại = gọi lại chính endpoint này, không có cooldown hay hạn mức số lần gửi.
-- Cùng một email gửi lại sẽ làm mới bản nháp **tại chỗ** và phát mã mới; bản nháp hết hạn do scheduler dọn, không xoá ngay khi gặp.
+- Cùng một email gửi lại sẽ làm mới bản nháp **tại chỗ** và phát mã mới. Bản nháp hết hạn do
+  scheduler dọn; nếu người dùng xác thực vào một bản nháp đã hết hạn, backend xoá bản nháp đó ngay
+  và trả **400** như trường hợp mã sai.
 - SMTP lỗi → **502**, **bản nháp được giữ** để caller gọi lại endpoint này.
 
 **200** `{ "message": "Mã xác thực đã được gửi tới email" }`
@@ -76,7 +92,8 @@ Body:
 - Mã đúng → tạo `users` và xoá bản nháp trong **cùng một transaction**. Sau đó đăng nhập bằng
   `username` (email không dùng để đăng nhập).
 - Mã sai, hết hạn hoặc không có bản nháp → **cùng một 400**, không tiết lộ email có tồn tại hay không.
-  Sai 5 lần → huỷ mã và bản nháp. Mã đã dùng không tái sử dụng được.
+  Sai 5 lần → huỷ mã và bản nháp; muốn tiếp tục phải đăng ký lại từ bước 1. Mã đã dùng không tái sử
+  dụng được.
 
 **201** `{ "message": "Tạo tài khoản thành công" }`
 **400** `{ "message": "Mã xác thực không đúng hoặc đã hết hạn" }`
@@ -133,8 +150,10 @@ Body:
 { "email": "alice@example.com" }
 ```
 - Luôn trả **200** với đúng một message, dù email có tài khoản hay không (không cho dò tài khoản).
-- Không giới hạn tần suất gửi: gọi lại bất cứ lúc nào, mỗi lần phát mã mới và mã cũ mất hiệu lực.
-- SMTP lỗi ở luồng này cũng chỉ ghi log; endpoint **vẫn 200**.
+- Không giới hạn tần suất gửi và không có endpoint resend riêng: gọi lại chính endpoint này bất cứ
+  lúc nào, mỗi lần phát mã mới và mã cũ mất hiệu lực.
+- Email không có tài khoản hoặc SMTP lỗi ở luồng này đều chỉ ghi log; endpoint **vẫn 200** với cùng
+  một message, để không ai dò được email nào đã đăng ký.
 - Mã: 6 chữ số, hết hạn sau **15 phút**, dùng một lần.
 
 **200** `{ "message": "Nếu email này đã đăng ký, mã xác thực đã được gửi tới email đó" }`
@@ -146,7 +165,8 @@ Body:
 ```json
 { "email": "alice@example.com", "code": "123456", "newPassword": "matkhau_moi_8_ky_tu" }
 ```
-- Mã đúng → đổi hash BCrypt **và thu hồi toàn bộ refresh token** của tài khoản trong cùng transaction.
+- Mã đúng → đổi hash BCrypt, xoá mã đã dùng **và thu hồi toàn bộ refresh token** của tài khoản
+  trong cùng transaction. Mã không thể dùng lại.
 - **Không trả token**: response chỉ có message; client phải gọi `/api/auth/login` bằng mật khẩu mới.
   Access token cũ vẫn dùng được tới khi hết hạn (30 phút, stateless) — giống §2.6.
 - Mã được kiểm tra **trước**; chỉ khi mã hợp lệ mới so mật khẩu mới với hash cũ (trùng → 400 `Mật khẩu mới phải khác mật khẩu hiện tại`). Làm ngược lại sẽ biến hai message 400 thành oracle xác nhận email có tài khoản.
@@ -265,8 +285,9 @@ Body:
 ### 3.9. Thêm từ đã sinh vào sổ — `POST /api/words/generate-topic/confirm`
 
 Bước 2 của luồng 2 bước (act-20): người dùng xem màn hình đề xuất, chọn/sửa từ, rồi xác nhận —
-**lúc này mới ghi `word`/`word_value`**. Body là danh sách `WordForm` **giống hệt §3.3
-(thêm từ thủ công)**: máy chủ tin dữ liệu gửi lên, **không đọc `word_cache` và không gọi AI**.
+**lúc này mới ghi `word`/`word_value`**. Body là danh sách `WordForm` **giống hệt §3.4
+(thêm từ thủ công)**: sau khi kiểm tra shape và gộp từ trùng, máy chủ tin nội dung gửi lên,
+**không đọc `word_cache` và không gọi AI**.
 
 Body:
 ```json
@@ -282,7 +303,7 @@ Body:
 }
 ```
 - Ràng buộc: `words` 1–20 phần tử (`@NotEmpty`, `@Size(max = 20)`), mỗi phần tử là một
-  `WordForm` hợp lệ theo §3.3 (`@Valid`, `id` trong `values` bị bỏ qua).
+  `WordForm` hợp lệ theo §3.4 (`@Valid`, `id` trong `values` bị bỏ qua).
 - Flow (§13.12): chuẩn hóa + lọc từ sai định dạng/trùng trong lô/đã có trong sổ (bỏ qua, không
   hủy cả lô) rồi **một transaction duy nhất** ghi vào sổ, mỗi từ mới có `reviewCount = 0`
   (đến hạn ôn ngay). `UNIQUE (user_id, english)` là lớp chặn race cuối.
