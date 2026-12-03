@@ -109,10 +109,10 @@
 <div class="hero">
   <div class="hero-inner">
     <h1><span class="logo">📘</span> LEnglish — API Reference</h1>
-    <p>Tài liệu 19 endpoint của backend: kiểu dữ liệu trả về, định dạng request và mã trạng thái cho từng đường dẫn.
+    <p>Tài liệu 22 endpoint của backend: kiểu dữ liệu trả về, định dạng request và mã trạng thái cho từng đường dẫn.
        Mọi request/response đều là <b>JSON UTF-8</b>.</p>
     <div class="stats">
-      <div class="stat"><b>19</b> endpoint</div>
+      <div class="stat"><b>22</b> endpoint</div>
       <div class="stat"><b>JWT HS256</b> Bearer auth</div>
       <div class="stat"><b>Base URL</b> /api</div>
       <div class="stat"><b>11</b> kiểu DTO</div>
@@ -136,17 +136,23 @@
   <div class="panel">
     <table>
       <tr><th style="width:220px">Bọc phản hồi thành công</th><th>Kiểu trả về</th><th>Áp dụng cho</th></tr>
-      <tr><td><code>MessageResponse</code></td><td><code>{"message": string}</code></td><td>register · logout · delete từ · delete đoạn văn</td></tr>
+      <tr><td><code>MessageResponse</code></td><td><code>{"message": string}</code></td><td>register · register/confirm · forgot-password · reset-password · logout · delete từ · delete đoạn văn</td></tr>
       <tr><td><code>SuccessResponse&lt;T&gt;</code></td><td><code>{"message": string, "data": T}</code></td><td>thêm/sửa từ · thêm từ theo chủ đề · thêm đoạn văn</td></tr>
       <tr><td>DTO trần (không bọc)</td><td>DTO trực tiếp</td><td>login · refresh · danh sách · generate · review · due-count</td></tr>
     </table>
     <table style="margin-top:16px">
       <tr><th style="width:220px">Lỗi</th><th>Khi nào</th></tr>
-      <tr><td><code>ErrorResponse</code></td><td><code>{"message": string}</code> — mọi lỗi nghiệp vụ (401/403/409/502/500)</td></tr>
+      <tr><td><code>ErrorResponse</code></td><td><code>{"message": string}</code> — mọi lỗi nghiệp vụ (400/401/403/409/502/500)</td></tr>
       <tr><td><code>ValidationErrorResponse</code></td><td><code>{"message": string, "details":[{"field","message"}]}</code> — 400 Bean Validation</td></tr>
     </table>
-    <p class="note" style="margin-top:14px">🔑 Mọi endpoint <b>trừ 4 endpoint /api/auth/*</b> đều cần header
-      <code>Authorization: Bearer &lt;accessToken&gt;</code>. Chủ sở hữu dữ liệu luôn lấy từ JWT (<code>uid</code>), không bao giờ từ request.</p>
+    <p class="note" style="margin-top:14px">🔑 7 POST công khai: <code>/api/auth/register</code>, <code>/register/confirm</code>,
+      <code>/forgot-password</code>, <code>/reset-password</code>, <code>/login</code>, <code>/logout</code>,
+      <code>/refresh</code>. Mọi endpoint còn lại cần header <code>Authorization: Bearer &lt;accessToken&gt;</code>.
+      Chủ sở hữu dữ liệu luôn lấy từ JWT (<code>uid</code>), không bao giờ từ request.</p>
+    <p class="note" style="margin-top:10px">🧹 Dọn dữ liệu hết hạn: scheduler chạy <b>03:00 UTC</b> (10:00 giờ Việt Nam) mỗi ngày,
+      xoá các dòng quá hạn trong <code>refresh_tokens</code>, <code>pending_registrations</code> và
+      <code>password_reset_codes</code>. Cấu hình bằng <code>app.cleanup.enabled</code>,
+      <code>app.cleanup.cron</code>, <code>app.cleanup.zone</code>; API vẫn kiểm tra hạn khi dùng.</p>
   </div>
 </section>
 
@@ -156,23 +162,98 @@
 
   <div class="ep" id="register">
     <div class="ep-head"><span class="pill post">POST</span><span class="path">/api/auth/register</span>
-      <span class="pill noauth">Không cần token</span><span class="name">Đăng ký tài khoản</span></div>
+      <span class="pill noauth">Không cần token</span><span class="name">Đăng ký — bước 1: yêu cầu mã</span></div>
     <div class="ep-body">
+      <div class="note">⚠️ <b>Breaking change:</b> endpoint không còn tạo tài khoản và không còn trả <b>201</b>. Body cũ thiếu
+        <code>email</code> sẽ bị 400; phải gọi thêm <code>/api/auth/register/confirm</code> bằng mã trong email.</div>
       <div class="blk"><h4>Request body</h4>
         <table>
           <tr><th>Trường</th><th>Kiểu</th><th>Ràng buộc</th></tr>
           <tr><td><code>name</code></td><td><span class="k">string</span></td><td>bắt buộc, 1–100 ký tự (được trùng)</td></tr>
-          <tr><td><code>username</code></td><td><span class="k">string</span></td><td>3–50 ký tự, chỉ <code>[A-Za-z0-9_.]</code></td></tr>
+          <tr><td><code>username</code></td><td><span class="k">string</span></td><td>3–50 ký tự, chỉ <code>[A-Za-z0-9_.]</code>; phân biệt hoa/thường</td></tr>
+          <tr><td><code>email</code></td><td><span class="k">string</span></td><td>email hợp lệ, ≤ 254 ký tự; chuẩn hoá trước khi so trùng</td></tr>
           <tr><td><code>password</code></td><td><span class="k">string</span></td><td>≥ 8 ký tự, tối đa 72 byte UTF-8</td></tr>
         </table>
       </div>
       <div class="blk ret"><h4>Response</h4>
-        <div class="ret-row"><span class="pill s-ok">201</span><div class="shape">
+        <div class="ret-row"><span class="pill s-ok">200</span><div class="shape">
           <div class="t"><b>MessageResponse</b> — <code>{"message": string}</code></div>
-          <pre>{ <span class="key">"message"</span>: <span class="s">"Tạo tài khoản thành công"</span> }</pre></div></div>
-        <div class="ret-row"><span class="pill s-400">400</span><div class="shape"><div class="t"><b>ValidationErrorResponse</b> — lỗi ràng buộc</div></div></div>
-        <div class="ret-row"><span class="pill s-409">409</span><div class="shape"><div class="t"><b>ErrorResponse</b> — <code>{"message": "Tên đăng nhập đã tồn tại"}</code></div></div></div>
+          <pre>{ <span class="key">"message"</span>: <span class="s">"Mã xác thực đã được gửi tới email"</span> }</pre></div></div>
+        <div class="ret-row"><span class="pill s-400">400</span><div class="shape"><div class="t"><b>ValidationErrorResponse</b> — thiếu/sai <code>email</code> hoặc trường khác</div></div></div>
+        <div class="ret-row"><span class="pill s-409">409</span><div class="shape"><div class="t"><b>ErrorResponse</b> — <code>"Tên đăng nhập đã tồn tại"</code> (username thuộc tài khoản hoặc bản nháp mailbox khác)</div></div></div>
+        <div class="ret-row"><span class="pill s-409">409</span><div class="shape"><div class="t"><b>ErrorResponse</b> — <code>"Email này đã được sử dụng"</code></div></div></div>
+        <div class="ret-row"><span class="pill s-502">502</span><div class="shape"><div class="t"><b>ErrorResponse</b> — <code>"Không gửi được email xác thực, vui lòng thử lại"</code>; bản nháp vẫn được giữ</div></div></div>
       </div>
+      <div class="note">Chưa tạo user: chỉ ghi bản nháp <code>pending_registrations</code> (mật khẩu BCrypt, mã SHA-256).
+        Mã 6 số hết hạn sau <b>10 phút</b>, dùng một lần; gửi lại bằng cách gọi lại chính endpoint này,
+        không có cooldown hay hạn mức. Mã mới làm mất hiệu lực mã cũ.</div>
+    </div>
+  </div>
+
+  <div class="ep" id="register-confirm">
+    <div class="ep-head"><span class="pill post">POST</span><span class="path">/api/auth/register/confirm</span>
+      <span class="pill noauth">Không cần token</span><span class="name">Đăng ký — bước 2: xác thực mã</span></div>
+    <div class="ep-body">
+      <div class="blk"><h4>Request body</h4>
+        <table>
+          <tr><th>Trường</th><th>Kiểu</th><th>Ràng buộc</th></tr>
+          <tr><td><code>email</code></td><td><span class="k">string</span></td><td>email hợp lệ, ≤ 254 ký tự</td></tr>
+          <tr><td><code>code</code></td><td><span class="k">string</span></td><td>đúng 6 chữ số (gửi dạng chuỗi để giữ số 0 đầu)</td></tr>
+        </table>
+      </div>
+      <div class="blk ret"><h4>Response</h4>
+        <div class="ret-row"><span class="pill s-ok">201</span><div class="shape">
+          <div class="t"><b>MessageResponse</b> — tạo <code>users</code> và xoá bản nháp trong cùng transaction</div>
+          <pre>{ <span class="key">"message"</span>: <span class="s">"Tạo tài khoản thành công"</span> }</pre></div></div>
+        <div class="ret-row"><span class="pill s-400">400</span><div class="shape"><div class="t"><b>ErrorResponse</b> — <code>"Mã xác thực không đúng hoặc đã hết hạn"</code> (mã sai/hết hạn/không có bản nháp)</div></div></div>
+        <div class="ret-row"><span class="pill s-400">400</span><div class="shape"><div class="t"><b>ValidationErrorResponse</b> — thiếu email hoặc mã sai định dạng</div></div></div>
+        <div class="ret-row"><span class="pill s-409">409</span><div class="shape"><div class="t"><b>ErrorResponse</b> — username/email bị chiếm trong lúc chờ</div></div></div>
+      </div>
+      <div class="note">Sai 5 lần thì mã và bản nháp bị huỷ, phải đăng ký lại từ bước 1. Sau khi xác thực, đăng nhập bằng
+        <code>username</code> — email không dùng để đăng nhập.</div>
+    </div>
+  </div>
+
+  <div class="ep" id="forgot-password">
+    <div class="ep-head"><span class="pill post">POST</span><span class="path">/api/auth/forgot-password</span>
+      <span class="pill noauth">Không cần token</span><span class="name">Quên mật khẩu — bước 1: yêu cầu mã</span></div>
+    <div class="ep-body">
+      <div class="blk"><h4>Request body</h4>
+        <table><tr><th>Trường</th><th>Kiểu</th><th>Ràng buộc</th></tr>
+        <tr><td><code>email</code></td><td><span class="k">string</span></td><td>email hợp lệ, ≤ 254 ký tự</td></tr></table></div>
+      <div class="blk ret"><h4>Response</h4>
+        <div class="ret-row"><span class="pill s-ok">200</span><div class="shape">
+          <div class="t"><b>MessageResponse</b> — cùng một message dù email có tài khoản hay không</div>
+          <pre>{ <span class="key">"message"</span>: <span class="s">"Nếu email này đã đăng ký, mã xác thực đã được gửi tới email đó"</span> }</pre></div></div>
+        <div class="ret-row"><span class="pill s-400">400</span><div class="shape"><div class="t"><b>ValidationErrorResponse</b> — email sai định dạng</div></div></div>
+      </div>
+      <div class="note">Luôn 200 (không cho dò tài khoản); không giới hạn tần suất, không có endpoint resend riêng.
+        Mã 6 số hết hạn sau <b>15 phút</b>; SMTP lỗi ở luồng này chỉ ghi log và vẫn trả 200.</div>
+    </div>
+  </div>
+
+  <div class="ep" id="reset-password">
+    <div class="ep-head"><span class="pill post">POST</span><span class="path">/api/auth/reset-password</span>
+      <span class="pill noauth">Không cần token</span><span class="name">Quên mật khẩu — bước 2: đặt mật khẩu mới</span></div>
+    <div class="ep-body">
+      <div class="blk"><h4>Request body</h4>
+        <table>
+          <tr><th>Trường</th><th>Kiểu</th><th>Ràng buộc</th></tr>
+          <tr><td><code>email</code></td><td><span class="k">string</span></td><td>email hợp lệ, ≤ 254 ký tự</td></tr>
+          <tr><td><code>code</code></td><td><span class="k">string</span></td><td>đúng 6 chữ số</td></tr>
+          <tr><td><code>newPassword</code></td><td><span class="k">string</span></td><td>≥ 8 ký tự, ≤ 72 byte UTF-8, khác mật khẩu hiện tại</td></tr>
+        </table>
+      </div>
+      <div class="blk ret"><h4>Response</h4>
+        <div class="ret-row"><span class="pill s-ok">200</span><div class="shape">
+          <div class="t"><b>MessageResponse</b> — <b>không</b> trả token</div>
+          <pre>{ <span class="key">"message"</span>: <span class="s">"Đặt lại mật khẩu thành công"</span> }</pre></div></div>
+        <div class="ret-row"><span class="pill s-400">400</span><div class="shape"><div class="t"><b>ErrorResponse</b> — <code>"Mã xác thực không đúng hoặc đã hết hạn"</code> hoặc <code>"Mật khẩu mới phải khác mật khẩu hiện tại"</code></div></div></div>
+        <div class="ret-row"><span class="pill s-400">400</span><div class="shape"><div class="t"><b>ValidationErrorResponse</b> — mật khẩu mới/mã sai định dạng</div></div></div>
+      </div>
+      <div class="note">Mã được kiểm tra trước; chỉ khi mã hợp lệ mới so mật khẩu mới với hash cũ (tránh oracle xác nhận email).
+        Thành công: đổi hash, xoá mã đã dùng và thu hồi toàn bộ refresh token trong cùng transaction.
+        Client phải gọi <code>/api/auth/login</code> bằng mật khẩu mới.</div>
     </div>
   </div>
 
@@ -181,7 +262,7 @@
       <span class="pill noauth">Không cần token</span><span class="name">Đăng nhập, nhận cặp token</span></div>
     <div class="ep-body">
       <div class="blk"><h4>Request body</h4>
-        <p style="font-size:13.5px;color:var(--muted)">Giống register: <code>username</code> + <code>password</code> (string).</p></div>
+        <p style="font-size:13.5px;color:var(--muted)">Chỉ <code>username</code> + <code>password</code> (string); email không dùng để đăng nhập.</p></div>
       <div class="blk ret"><h4>Response</h4>
         <div class="ret-row"><span class="pill s-ok">200</span><div class="shape">
           <div class="t"><b>AuthResponse</b> — trả trực tiếp (không bọc)</div>
@@ -535,11 +616,11 @@
       <tr><td><code>username</code></td><td><span class="k">string</span> — khoá đăng nhập, không đổi</td></tr>
       <tr><td><code>name</code></td><td><span class="k">string</span> — tên hiển thị, 1…100 ký tự, sửa được</td></tr></table></div>
 
-    <div class="dto"><h3>MessageResponse</h3><div class="use">register · logout · delete</div>
+    <div class="dto"><h3>MessageResponse</h3><div class="use">register · register/confirm · forgot-password · reset-password · logout · delete</div>
       <table><tr><th>Trường</th><th>Kiểu</th></tr>
       <tr><td><code>message</code></td><td><span class="k">string</span></td></tr></table></div>
 
-    <div class="dto"><h3>SuccessResponse&lt;T&gt;</h3><div class="use">thêm/sửa từ · thêm đoạn văn</div>
+    <div class="dto"><h3>SuccessResponse&lt;T&gt;</h3><div class="use">thêm/sửa từ · thêm từ theo chủ đề · thêm đoạn văn</div>
       <table><tr><th>Trường</th><th>Kiểu</th></tr>
       <tr><td><code>message</code></td><td><span class="k">string</span></td></tr>
       <tr><td><code>data</code></td><td><span class="k">T</span> — WordDto hoặc PhraseDto</td></tr></table></div>
@@ -609,7 +690,7 @@
   </div>
 </section>
 
-<footer>LEnglish API Reference · khớp <b>API_REFERENCE.md</b> · 19 endpoint · 11 DTO</footer>
+<footer>LEnglish API Reference · khớp <b>API_REFERENCE.md</b> · 22 endpoint · 11 DTO</footer>
 </div>
 </body>
 </html>
